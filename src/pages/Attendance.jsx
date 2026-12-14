@@ -83,6 +83,15 @@ export function Attendance() {
         credentials: 'include',
         body: JSON.stringify({ personId, classNumber, isChecked, date: today })
       });
+
+      if (res.status === 401) {
+        setAttendees(previousAttendees);
+        showToast('Session expired. Redirecting to login...', 'warning');
+        setTimeout(() => {
+          window.location.href = `${import.meta.env.VITE_BACKEND_URL}/auth/login`;
+        }, 800);
+        return;
+      }
       
       const data = await res.json().catch(() => ({}));
 

@@ -9,6 +9,24 @@ Versioning follows `x.y.z` (with `-beta` during beta testing) in `package.json`:
 
 ---
 
+## [1.0.1-beta] - 2026-12-14
+
+### Added
+- **Kanban Board Filtering & Discovery (`SwimlaneBoard`, `SpecificWorkflowBoard`):**
+  - Added person/assignee search input, assigned leader dropdown filter (including `Unassigned`), `Overdue Only` toggle, and one-click `Clear` filters control.
+  - Added subtle relative card age badges (`Today`, `3d`, `2mo`) derived from `pco_created_at` on active cards.
+  - Added `Synced <time>` confirmation feedback after `Force PCO Sync` completes.
+  - Wrapped the Master Board grid in an `overflow-x-auto` container (`min-w-[900px]`) with a sticky left workflow column for smooth portrait iPad scrolling.
+
+### Fixed & Improved
+- Switched delegated admin email matching in `server/routes/auth.js` (`pc_app_admins`) to case-insensitive `.ilike()` and guarded `/people/v2/me` responses against upstream PCO errors.
+- Hardened 8-class Connect Track auto-promotion in `server/routes/attendance.js` with `fetchWithRateLimitRetry` and restricted completion fallback strictly to HTTP `404` (preventing false positives on transient `429`/`500` errors).
+- Added duplicate custom field mapping validation in `AppConfigModal` to prevent two Connect classes from sharing the same PCO field ID.
+- Added automatic `401` session-expiry redirect with toast feedback when tapping Attendance checkboxes after a 2-hour session timeout.
+- Updated `README.md` to reflect the current monolithic Passion Kanban + 8-class Connect Track architecture and scripts.
+
+---
+
 ## [1.0.0-beta] - 2026-12-14
 
 ### Added

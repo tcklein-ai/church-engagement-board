@@ -42,7 +42,28 @@ export function AppConfigModal({ isOpen, onClose }) {
     });
   }, [isOpen]);
 
+  const duplicateFieldWarning = (() => {
+    const seen = new Map();
+    const duplicates = [];
+    for (let num = 1; num <= 8; num++) {
+      const val = config[`connect_${num}_field_id`];
+      if (!val) continue;
+      if (seen.has(val)) {
+        duplicates.push(`Connect ${seen.get(val)} & Connect ${num}`);
+      } else {
+        seen.set(val, num);
+      }
+    }
+    return duplicates.length > 0
+      ? `Duplicate PCO field selected (${duplicates.join(', ')}). Each Connect class must use a unique custom field.`
+      : null;
+  })();
+
   const handleSave = async () => {
+    if (duplicateFieldWarning) {
+      setSaveError(duplicateFieldWarning);
+      return;
+    }
     setIsSaving(true);
     setSaveError(null);
     try {
@@ -112,6 +133,11 @@ export function AppConfigModal({ isOpen, onClose }) {
               {/* Custom Fields Mapping */}
               <div className="bg-slate-50 dark:bg-slate-900/50 p-4 rounded-lg border border-slate-200 dark:border-slate-700">
                 <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-4 border-b border-slate-200 dark:border-slate-700 pb-2">Connect Track Milestones</h3>
+                {duplicateFieldWarning && (
+                  <div className="mb-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 text-xs font-semibold text-amber-800 dark:text-amber-200">
+                    {duplicateFieldWarning}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-4">
                   {[1, 2, 3, 4, 5, 6, 7, 8].map(num => (
                     <div key={num}>
@@ -142,7 +168,7 @@ export function AppConfigModal({ isOpen, onClose }) {
             <button onClick={onClose} className="px-4 py-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white transition-colors">Cancel</button>
             <button 
               onClick={handleSave} 
-              disabled={isLoading || isSaving}
+              disabled={isLoading || isSaving || !!duplicateFieldWarning}
               className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg shadow disabled:opacity-50 transition-colors"
             >
               {isSaving ? 'Saving...' : 'Save Configuration'}

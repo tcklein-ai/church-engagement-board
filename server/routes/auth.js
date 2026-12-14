@@ -43,8 +43,11 @@ authRouter.get('/callback', async (req, res) => {
       headers: { Authorization: `Bearer ${tokenData.access_token}` }
     });
     
-    const userData = await userResponse.json();
+    const userData = await userResponse.json().catch(() => ({}));
     const user = userData.data;
+    if (!userResponse.ok || !user) {
+      return res.status(502).send('Failed to load user profile from Planning Center');
+    }
     
     // 3. Extract the primary email from the included data
     const emails = userData.included?.filter(inc => inc.type === 'Email') || [];
@@ -61,8 +64,8 @@ authRouter.get('/callback', async (req, res) => {
       const { data: adminRecord } = await supabase
         .from('pc_app_admins')
         .select('email')
-        .eq('email', userEmail)
-        .single();
+        .ilike('email', userEmail)
+        .maybeSingle();
       
       if (adminRecord) isAppAdmin = true;
     }

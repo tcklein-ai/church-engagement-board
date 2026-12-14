@@ -160,10 +160,10 @@ attendanceRouter.post('/mark', requireAuth, async (req, res) => {
         cardStatus.attempted = true;
         console.log(`Person ${personId} has completed all 8 classes. Locating workflow card...`);
         
-        const cardsRes = await fetch(`https://api.planningcenteronline.com/people/v2/workflows/${config.workflow_id}/cards?where[person_id]=${personId}`, {
+        const cardsRes = await fetchWithRateLimitRetry(`https://api.planningcenteronline.com/people/v2/workflows/${config.workflow_id}/cards?where[person_id]=${personId}`, {
           headers: { Authorization: `Bearer ${req.user.pco_access_token}` }
         });
-        const cardsData = await cardsRes.json();
+        const cardsData = cardsRes.ok ? await cardsRes.json() : { data: [] };
         
         const activeCard = (cardsData.data || []).find(c => {
           const cardOwnerId = c.relationships?.person?.data?.id;
@@ -182,7 +182,7 @@ attendanceRouter.post('/mark', requireAuth, async (req, res) => {
           while (!isCompleted && attempts < maxAttempts) {
             attempts++;
             
-            const promoteRes = await fetch(`https://api.planningcenteronline.com/people/v2/people/${personId}/workflow_cards/${activeCard.id}/promote`, {
+            const promoteRes = await fetchWithRateLimitRetry(`https://api.planningcenteronline.com/people/v2/people/${personId}/workflow_cards/${activeCard.id}/promote`, {
               method: 'POST',
               headers: { 
                 'Authorization': `Bearer ${req.user.pco_access_token}`,
@@ -196,13 +196,19 @@ attendanceRouter.post('/mark', requireAuth, async (req, res) => {
               break; 
             }
 
-            const checkRes = await fetch(`https://api.planningcenteronline.com/people/v2/workflows/${config.workflow_id}/cards/${activeCard.id}`, {
+            const checkRes = await fetchWithRateLimitRetry(`https://api.planningcenteronline.com/people/v2/workflows/${config.workflow_id}/cards/${activeCard.id}`, {
               headers: { Authorization: `Bearer ${req.user.pco_access_token}` }
             });
 
-            if (!checkRes.ok) {
+            if (checkRes.status === 404) {
               isCompleted = true;
               cardStatus.success = true;
+              break;
+            }
+
+            if (!checkRes.ok) {
+              cardStatus.error = `Failed to verify card status (HTTP ${checkRes.status}).`;
+              console.error(`[PROMOTE CHECK FAILED]`, cardStatus.error);
               break;
             }
 
