@@ -1,28 +1,10 @@
 //backend
 import express from 'express';
-import jwt from 'jsonwebtoken';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase.js';
+import { requireAuth } from '../lib/authMiddleware.js';
+import { fetchAllPcoPages, fetchWithRateLimitRetry, mapWithConcurrency } from '../lib/pcoClient.js';
 
 export const attendanceRouter = express.Router();
-
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_ROLE_KEY
-);
-
-// Middleware to ensure they are authenticated (PCO handles authorization)
-const requireAuth = (req, res, next) => {
-  const token = req.cookies.pco_auth;
-  if (!token) return res.status(401).json({ error: 'Not authenticated' });
-
-  try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded;
-    next();
-  } catch (err) {
-    res.status(401).json({ error: 'Invalid session' });
-  }
-};
 
 // GET: Fetch all attendees in the workflow and their field statuses
 attendanceRouter.get('/', requireAuth, async (req, res) => {
@@ -33,21 +15,39 @@ attendanceRouter.get('/', requireAuth, async (req, res) => {
       return res.json({ attendees: [] });
     }
 
-    // 1. Get everyone in the workflow
-    const cardsRes = await fetch(`https://api.planningcenteronline.com/people/v2/workflows/${config.workflow_id}/cards?include=person&per_page=100`, {
-      headers: { Authorization: `Bearer ${req.user.pco_access_token}` }
-    });
-    const cardsData = await cardsRes.json();
-    
-    const cards = cardsData.data || [];
-    const people = (cardsData.included || []).filter(inc => inc.type === 'Person');
+    const authHeader = `Bearer ${req.user.pco_access_token}`;
 
-    // 2. Fetch the custom field data for each person and map exact dates
-    const attendees = await Promise.all(people.map(async (person) => {
-      const fieldDataRes = await fetch(`https://api.planningcenteronline.com/people/v2/people/${person.id}/field_data`, {
-        headers: { Authorization: `Bearer ${req.user.pco_access_token}` }
-      });
-      const fieldData = await fieldDataRes.json();
+    // 1. Get everyone in the workflow (following PCO pagination)
+    const cardsResult = await fetchAllPcoPages(
+      `https://api.planningcenteronline.com/people/v2/workflows/${config.workflow_id}/cards?include=person&per_page=100`,
+      authHeader
+    );
+
+    if (!cardsResult.ok) {
+      if (cardsResult.status === 401) {
+        return res.status(401).json({ error: 'Your Planning Center session expired. Please log in again.' });
+      }
+      if (cardsResult.status === 403) {
+        return res.status(403).json({ error: 'PCO Access Denied: You do not have permission to view this workflow.' });
+      }
+      return res.status(cardsResult.status).json({ error: 'Failed to load workflow cards from Planning Center.' });
+    }
+
+    const cards = cardsResult.data || [];
+    const seenPeopleIds = new Set();
+    const people = (cardsResult.included || []).filter(inc => {
+      if (inc.type !== 'Person' || seenPeopleIds.has(inc.id)) return false;
+      seenPeopleIds.add(inc.id);
+      return true;
+    });
+
+    // 2. Fetch custom field data with concurrency cap to respect PCO rate limits
+    const attendees = await mapWithConcurrency(people, 6, async (person) => {
+      const fieldDataRes = await fetchWithRateLimitRetry(
+        `https://api.planningcenteronline.com/people/v2/people/${person.id}/field_data?per_page=100`,
+        { headers: { Authorization: authHeader } }
+      );
+      const fieldData = fieldDataRes.ok ? await fieldDataRes.json() : { data: [] };
       const fields = fieldData.data || [];
 
       // Helper to return the exact date string or null
@@ -57,8 +57,9 @@ attendanceRouter.get('/', requireAuth, async (req, res) => {
         return field && field.attributes && field.attributes.value ? field.attributes.value : null;
       };
 
-      // Find this person's card to determine their workflow stage
-      const personCard = cards.find(c => String(c.relationships?.person?.data?.id) === String(person.id));
+      // Find this person's card to determine their workflow stage (prefer active card if multiple)
+      const personCards = cards.filter(c => String(c.relationships?.person?.data?.id) === String(person.id));
+      const personCard = personCards.find(c => c.attributes?.stage !== 'completed' && c.attributes?.stage !== 'removed') || personCards[0];
       const stage = personCard ? personCard.attributes.stage : 'unknown';
 
       return {
@@ -75,7 +76,7 @@ attendanceRouter.get('/', requireAuth, async (req, res) => {
         connect7: getFieldValue(config.connect_7_field_id),
         connect8: getFieldValue(config.connect_8_field_id),
       };
-    }));
+    });
 
     res.json({ attendees });
   } catch (err) {
@@ -87,14 +88,14 @@ attendanceRouter.get('/', requireAuth, async (req, res) => {
 // POST: Write a checkbox interaction back to Planning Center and Auto-Complete
 attendanceRouter.post('/mark', requireAuth, async (req, res) => {
   try {
-    const { personId, classNumber, isChecked } = req.body;
+    const { personId, classNumber, isChecked, date } = req.body;
     
     const { data: config } = await supabase.from('pc_app_config').select('*').eq('id', 1).single();
     const targetFieldDefId = config[`connect_${classNumber}_field_id`];
 
     if (!targetFieldDefId) return res.status(400).json({ error: 'Custom field not configured' });
 
-    const existingRes = await fetch(`https://api.planningcenteronline.com/people/v2/people/${personId}/field_data`, {
+    const existingRes = await fetchWithRateLimitRetry(`https://api.planningcenteronline.com/people/v2/people/${personId}/field_data?per_page=100`, {
       headers: { Authorization: `Bearer ${req.user.pco_access_token}` }
     });
     
@@ -107,7 +108,8 @@ attendanceRouter.post('/mark', requireAuth, async (req, res) => {
     
     const existingTargetField = existingFields.find(f => f.relationships?.field_definition?.data?.id === String(targetFieldDefId));
 
-    const today = new Date().toISOString().split('T')[0]; 
+    const isValidDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date);
+    const today = isValidDate ? date : new Date().toISOString().split('T')[0]; 
     
     let cardStatus = { attempted: false, success: false, error: null };
 

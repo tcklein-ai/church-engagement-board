@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import { webhooksRouter } from './routes/webhooks.js';
 import { cardsRouter } from './routes/cards.js';
 import { verifyPcoSignature } from './lib/verifyPcoSignature.js';
-import { syncRouter } from './routes/sync.js';
+import { syncRouter, runFullSync } from './routes/sync.js';
 import { authRouter } from './routes/auth.js';
 import { configRouter } from './routes/config.js';
 import { attendanceRouter } from './routes/attendance.js';
@@ -15,7 +15,7 @@ import { attendanceRouter } from './routes/attendance.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const app = express();
+export const app = express();
 
 app.use(cors({ 
   origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173',
@@ -51,11 +51,14 @@ app.get('*', (req, res) => {
 });
 // -------------------------------------
 
-const port = process.env.PORT || 3000;
-app.listen(port, () => {
-  console.log(`PCO Kanban backend listening on :${port}`);
-  
-  console.log('Initiating automatic startup sync...');
-  fetch(`http://localhost:${port}/api/sync`, { method: 'POST' })
-    .catch(err => console.error('Failed to trigger startup sync:', err));
-});
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+
+if (isDirectRun) {
+  const port = process.env.PORT || 3000;
+  app.listen(port, () => {
+    console.log(`PCO Kanban backend listening on :${port}`);
+    
+    console.log('Initiating automatic startup sync...');
+    runFullSync().catch(err => console.error('Failed to trigger startup sync:', err));
+  });
+}

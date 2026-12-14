@@ -1,27 +1,9 @@
 import express from 'express';
-import jwt from 'jsonwebtoken';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase.js';
+import { requireAdmin } from '../lib/authMiddleware.js';
+import { fetchAllPcoPages } from '../lib/pcoClient.js';
 
 export const configRouter = express.Router();
-
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_ROLE_KEY
-);
-
-const requireAdmin = (req, res, next) => {
-  const token = req.cookies.pco_auth;
-  if (!token) return res.status(401).json({ error: 'Not authenticated' });
-
-  try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    if (!decoded.isAppAdmin) return res.status(403).json({ error: 'Access denied. App Admin required.' });
-    req.user = decoded;
-    next();
-  } catch (err) {
-    res.status(401).json({ error: 'Invalid session' });
-  }
-};
 
 configRouter.get('/', requireAdmin, async (req, res) => {
   try {
@@ -72,24 +54,30 @@ configRouter.post('/', requireAdmin, async (req, res) => {
 
 configRouter.get('/pco/workflows', requireAdmin, async (req, res) => {
   try {
-    const response = await fetch('https://api.planningcenteronline.com/people/v2/workflows?per_page=100', {
-      headers: { Authorization: `Bearer ${req.user.pco_access_token}` }
-    });
-    const data = await response.json();
-    res.json(data.data || []);
+    const result = await fetchAllPcoPages(
+      'https://api.planningcenteronline.com/people/v2/workflows?per_page=100',
+      `Bearer ${req.user.pco_access_token}`
+    );
+    if (!result.ok) {
+      return res.status(result.status).json({ error: 'Failed to fetch PCO workflows' });
+    }
+    res.json(result.data || []);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch PCO workflows' });
   }
 });
 
-// UPGRADED: Fetch all custom fields directly, bypassing the need for tabs
+// UPGRADED: Fetch all custom fields directly (following pagination), bypassing the need for tabs
 configRouter.get('/pco/field-definitions', requireAdmin, async (req, res) => {
   try {
-    const response = await fetch('https://api.planningcenteronline.com/people/v2/field_definitions?per_page=100', {
-      headers: { Authorization: `Bearer ${req.user.pco_access_token}` }
-    });
-    const data = await response.json();
-    res.json(data.data || []);
+    const result = await fetchAllPcoPages(
+      'https://api.planningcenteronline.com/people/v2/field_definitions?per_page=100',
+      `Bearer ${req.user.pco_access_token}`
+    );
+    if (!result.ok) {
+      return res.status(result.status).json({ error: 'Failed to fetch PCO field definitions' });
+    }
+    res.json(result.data || []);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch PCO field definitions' });
   }

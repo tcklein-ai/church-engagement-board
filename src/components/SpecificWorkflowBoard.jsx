@@ -10,7 +10,24 @@ export function SpecificWorkflowBoard({ workflows, steps, cards, workflowPcoId }
   const [cardSort, setCardSort] = useState(() => {
     return localStorage.getItem('pco_kanban_cardSort') || 'oldest';
   });
+  const [collapsedSteps, setCollapsedSteps] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pco_kanban_collapsedSteps');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
   useEffect(() => localStorage.setItem('pco_kanban_cardSort', cardSort), [cardSort]);
+  useEffect(() => localStorage.setItem('pco_kanban_collapsedSteps', JSON.stringify(collapsedSteps)), [collapsedSteps]);
+
+  const toggleStepCollapse = (stepId) => {
+    setCollapsedSteps(prev => ({
+      ...prev,
+      [stepId]: !prev[stepId],
+    }));
+  };
 
   const workflow = useMemo(() => workflows.find((w) => String(w.pco_id) === String(workflowPcoId)), [workflows, workflowPcoId]);
 
@@ -117,16 +134,63 @@ export function SpecificWorkflowBoard({ workflows, steps, cards, workflowPcoId }
 
       <div className="flex-1 overflow-x-auto overflow-y-hidden">
         <div className="flex h-full min-w-max">
-          {activeSteps.map((step) => (
-            <div key={step.id} className="flex flex-col w-[320px] flex-shrink-0 border-r border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800/40">
-              <div className="px-4 py-3 font-bold text-sm uppercase tracking-wide border-b-2 border-gray-300 dark:border-slate-700 shadow-sm bg-gray-200 dark:bg-slate-900 text-gray-700 dark:text-slate-300">
-                {step.name}
+          {activeSteps.map((step) => {
+            const stepCards = activeCardsByStep[step.id] ?? [];
+            const isCollapsed = !!collapsedSteps[step.id];
+            const overdueCount = stepCards.filter(c => getCardStatus(c).isOverdue).length;
+
+            if (isCollapsed) {
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  onClick={() => toggleStepCollapse(step.id)}
+                  className="flex flex-col items-center w-[56px] flex-shrink-0 border-r border-gray-200 dark:border-slate-700 bg-gray-100 hover:bg-indigo-50 dark:bg-slate-900 dark:hover:bg-slate-800 transition-colors py-3 gap-3"
+                  title={`Expand ${step.name}`}
+                >
+                  <svg className="w-4 h-4 text-gray-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 5l7 7-7 7" />
+                  </svg>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${overdueCount > 0 ? 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300' : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300'}`}>
+                    {stepCards.length}
+                  </span>
+                  <span
+                    className="text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-slate-300 whitespace-nowrap"
+                    style={{ writingMode: 'vertical-rl' }}
+                  >
+                    {step.name}
+                  </span>
+                </button>
+              );
+            }
+
+            return (
+              <div key={step.id} className="flex flex-col w-[320px] flex-shrink-0 border-r border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800/40">
+                <div className="px-4 py-3 font-bold text-sm uppercase tracking-wide border-b-2 border-gray-300 dark:border-slate-700 shadow-sm bg-gray-200 dark:bg-slate-900 text-gray-700 dark:text-slate-300 flex items-center justify-between gap-2">
+                  <span className="truncate">{step.name}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-gray-300/80 dark:bg-slate-800 text-gray-700 dark:text-slate-300">
+                      {stepCards.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleStepCollapse(step.id)}
+                      className="p-1 rounded text-gray-500 hover:text-indigo-600 hover:bg-gray-300/60 dark:text-slate-400 dark:hover:text-indigo-300 dark:hover:bg-slate-800 transition-colors"
+                      aria-label={`Collapse ${step.name}`}
+                      title="Collapse column"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M15 19l-7-7 7-7" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-4 custom-scrollbar">
+                  <SpecificBoardCell cardsList={stepCards} workflowPcoId={workflow.pco_id} steps={steps} cardSort={cardSort} />
+                </div>
               </div>
-              <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-4 custom-scrollbar">
-                <SpecificBoardCell cardsList={activeCardsByStep[step.id] ?? []} workflowPcoId={workflow.pco_id} steps={steps} cardSort={cardSort} />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>
@@ -155,7 +219,7 @@ function SpecificBoardCell({ cardsList, workflowPcoId, steps, cardSort }) {
     });
   }, [cardsList, cardSort]);
 
-  if (sortedCards.length === 0) return <div className="h-full w-full flex items-center justify-center p-6 border-2 border-dashed border-gray-300 dark:border-slate-700 rounded-lg text-gray-400 dark:text-slate-500 text-sm font-semibold text-center opacity-50">Drop cards here</div>;
+  if (sortedCards.length === 0) return <div className="h-full w-full flex items-center justify-center p-6 border-2 border-dashed border-gray-300 dark:border-slate-700 rounded-lg text-gray-400 dark:text-slate-500 text-sm font-semibold text-center opacity-50">No active cards</div>;
 
   return sortedCards.map((card) => <SpecificKanbanCard key={card.id} card={card} steps={steps} workflowPcoId={workflowPcoId} />);
 }

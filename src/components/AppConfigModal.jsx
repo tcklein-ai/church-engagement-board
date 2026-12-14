@@ -18,6 +18,7 @@ export function AppConfigModal({ isOpen, onClose }) {
   const [fields, setFields] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -43,17 +44,25 @@ export function AppConfigModal({ isOpen, onClose }) {
 
   const handleSave = async () => {
     setIsSaving(true);
+    setSaveError(null);
     try {
-      await fetch(`${import.meta.env.VITE_BACKEND_URL}/api/config`, {
+      const res = await fetch(`${import.meta.env.VITE_BACKEND_URL}/api/config`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(config)
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setSaveError(data.error || 'Failed to save configuration. Please try again.');
+        setIsSaving(false);
+        return;
+      }
       // Force a page reload so the Attendance grid picks up the new IDs immediately
       window.location.reload(); 
     } catch (err) {
       console.error('Failed to save config:', err);
+      setSaveError('Network error while saving configuration.');
       setIsSaving(false);
     }
   };
@@ -125,15 +134,20 @@ export function AppConfigModal({ isOpen, onClose }) {
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-700 flex justify-end gap-3 bg-slate-50 dark:bg-slate-900/50">
-          <button onClick={onClose} className="px-4 py-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white transition-colors">Cancel</button>
-          <button 
-            onClick={handleSave} 
-            disabled={isLoading || isSaving}
-            className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg shadow disabled:opacity-50 transition-colors"
-          >
-            {isSaving ? 'Saving...' : 'Save Configuration'}
-          </button>
+        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3 bg-slate-50 dark:bg-slate-900/50">
+          <div className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+            {saveError}
+          </div>
+          <div className="flex justify-end gap-3 shrink-0">
+            <button onClick={onClose} className="px-4 py-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white transition-colors">Cancel</button>
+            <button 
+              onClick={handleSave} 
+              disabled={isLoading || isSaving}
+              className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg shadow disabled:opacity-50 transition-colors"
+            >
+              {isSaving ? 'Saving...' : 'Save Configuration'}
+            </button>
+          </div>
         </div>
         
       </div>

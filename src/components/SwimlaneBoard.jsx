@@ -24,19 +24,48 @@ export function getCardStatus(card) {
 export function SwimlaneBoard({ workflows, steps, cards, interactive = false }) {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isGlobalDrawerOpen, setIsGlobalDrawerOpen] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState(null);
 
   const [hideEmpty, setHideEmpty] = useState(() => {
-    const saved = localStorage.getItem('pco_kanban_hideEmpty');
-    return saved !== null ? JSON.parse(saved) : !interactive;
+    try {
+      const saved = localStorage.getItem('pco_kanban_hideEmpty');
+      return saved !== null ? JSON.parse(saved) : !interactive;
+    } catch {
+      return !interactive;
+    }
   }); 
 
   // New state for explicitly sorting cards
   const [cardSort, setCardSort] = useState(() => {
     return localStorage.getItem('pco_kanban_cardSort') || 'oldest';
   });
+
+  // Track collapsed/folded workflow swimlanes
+  const [collapsedWorkflows, setCollapsedWorkflows] = useState(() => {
+    if (!interactive) return {};
+    try {
+      const saved = localStorage.getItem('pco_kanban_collapsedWorkflows');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
   
   useEffect(() => localStorage.setItem('pco_kanban_hideEmpty', JSON.stringify(hideEmpty)), [hideEmpty]);
   useEffect(() => localStorage.setItem('pco_kanban_cardSort', cardSort), [cardSort]);
+  useEffect(() => {
+    if (interactive) {
+      localStorage.setItem('pco_kanban_collapsedWorkflows', JSON.stringify(collapsedWorkflows));
+    }
+  }, [collapsedWorkflows, interactive]);
+
+  const toggleWorkflowCollapse = (workflowId) => {
+    setCollapsedWorkflows(prev => ({
+      ...prev,
+      [workflowId]: !prev[workflowId],
+    }));
+  };
 
   const cardsByWorkflowAndColumn = useMemo(() => {
     const map = {};
@@ -59,6 +88,40 @@ export function SwimlaneBoard({ workflows, steps, cards, interactive = false }) 
     if (hideEmpty) wfs = wfs.filter(wf => cards.some(c => c.workflow_id === wf.id && c.board_column !== 'completed'));
     return wfs;
   }, [workflows, cards, hideEmpty]);
+
+  const allCollapsed = sortedWorkflows.length > 0 && sortedWorkflows.every(wf => collapsedWorkflows[wf.id]);
+
+  const toggleCollapseAll = () => {
+    if (allCollapsed) {
+      setCollapsedWorkflows({});
+    } else {
+      const next = {};
+      for (const wf of sortedWorkflows) {
+        next[wf.id] = true;
+      }
+      setCollapsedWorkflows(next);
+    }
+  };
+
+  const handleForceSync = async () => {
+    setIsSyncing(true);
+    setSyncError(null);
+    try {
+      const res = await fetch(`${import.meta.env.VITE_BACKEND_URL}/api/sync`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setSyncError(data.error || 'Sync failed. Please try again.');
+      }
+    } catch (err) {
+      console.error(err);
+      setSyncError('Network error while syncing.');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   return (
     <div className="w-full h-full min-h-screen overflow-y-auto bg-gray-50 dark:bg-slate-900 text-gray-900 dark:text-gray-100 transition-colors duration-200">
@@ -101,14 +164,14 @@ export function SwimlaneBoard({ workflows, steps, cards, interactive = false }) 
       )}
 
       {interactive && (
-        <div className="flex items-center justify-between p-4 border-b shadow-sm transition-colors bg-white dark:bg-slate-900 border-gray-300 dark:border-slate-700 text-gray-800 dark:text-slate-200">
-          <div className="flex items-center gap-8">
+        <div className="flex flex-wrap items-center justify-between gap-4 p-4 border-b shadow-sm transition-colors bg-white dark:bg-slate-900 border-gray-300 dark:border-slate-700 text-gray-800 dark:text-slate-200">
+          <div className="flex flex-wrap items-center gap-6">
             <label className="flex items-center gap-2 cursor-pointer text-sm font-semibold select-none hover:text-indigo-500 transition-colors">
               <input type="checkbox" checked={hideEmpty} onChange={(e) => setHideEmpty(e.target.checked)} className="rounded w-4 h-4 text-indigo-600 focus:ring-indigo-500 bg-transparent border-gray-400" />
               Hide Empty Workflows
             </label>
 
-            <div className="flex items-center gap-2 border-l border-gray-300 dark:border-slate-700 pl-8">
+            <div className="flex items-center gap-2 border-l border-gray-300 dark:border-slate-700 pl-6">
               <span className="text-sm font-semibold text-gray-500 dark:text-slate-400">Sort Cards:</span>
               <select 
                 value={cardSort} 
@@ -120,9 +183,25 @@ export function SwimlaneBoard({ workflows, steps, cards, interactive = false }) 
                 <option value="alphabetical">A-Z Name</option>
               </select>
             </div>
+
+            {sortedWorkflows.length > 0 && (
+              <button
+                onClick={toggleCollapseAll}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md border border-gray-300 dark:border-slate-600 bg-gray-100 hover:bg-gray-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 transition-colors"
+                title={allCollapsed ? 'Expand all workflow rows' : 'Collapse all workflow rows'}
+              >
+                <svg className={`w-4 h-4 transition-transform duration-200 ${allCollapsed ? '-rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
+                </svg>
+                {allCollapsed ? 'Expand All' : 'Collapse All'}
+              </button>
+            )}
           </div>
           
           <div className="flex items-center gap-4">
+            {syncError && (
+              <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">{syncError}</span>
+            )}
             <button onClick={() => setIsGlobalDrawerOpen(true)} className="flex items-center gap-2 px-4 py-1.5 bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-400 dark:hover:bg-emerald-900/70 border border-emerald-200 dark:border-emerald-800 rounded-full text-sm font-bold shadow-sm transition-colors">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7"></path></svg>
               {globalCompletedCards.length} Completed
@@ -133,17 +212,11 @@ export function SwimlaneBoard({ workflows, steps, cards, interactive = false }) 
             </button>
 
             <button
-              onClick={async (e) => {
-                const btn = e.currentTarget;
-                btn.disabled = true;
-                btn.innerHTML = 'Syncing...';
-                try { await fetch(`${import.meta.env.VITE_BACKEND_URL}/api/sync`, { method: 'POST' }); } 
-                catch (err) { console.error(err); } 
-                finally { btn.disabled = false; btn.innerHTML = 'Force PCO Sync'; }
-              }}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded shadow transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ml-2"
+              onClick={handleForceSync}
+              disabled={isSyncing}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-bold rounded shadow transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ml-2"
             >
-              Force PCO Sync
+              {isSyncing ? 'Syncing...' : 'Force PCO Sync'}
             </button>
           </div>
         </div>
@@ -168,28 +241,76 @@ export function SwimlaneBoard({ workflows, steps, cards, interactive = false }) 
           const isEven = index % 2 === 0;
           const rowBg = isEven ? 'bg-white dark:bg-slate-800/40' : 'bg-gray-100/50 dark:bg-slate-900/40';
           const completedForThisWf = cardsByWorkflowAndColumn[`${workflow.id}:completed`] || [];
+          const isCollapsed = interactive && !!collapsedWorkflows[workflow.id];
           
           return (
             <div key={workflow.id} className="grid items-stretch border-b border-gray-200 dark:border-slate-700" style={{ gridTemplateColumns: `250px repeat(${COLUMNS.length}, 1fr)` }}>
-              <div className="px-5 py-4 flex flex-col justify-center border-r border-gray-200 dark:border-slate-700 transition-colors shadow-[4px_0_10px_-5px_rgba(0,0,0,0.05)] bg-gray-100/80 dark:bg-slate-950/50 hover:bg-indigo-50 dark:hover:bg-indigo-900/40" style={{ borderLeft: `6px solid ${workflow.color ?? '#6366f1'}` }}>
-                {interactive ? (
-                  <Link to={`/board/default/workflow/${workflow.pco_id}`} className="font-semibold hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline cursor-pointer block w-full leading-snug">
-                    {workflow.name}
-                  </Link>
-                ) : (
-                  <span className="font-semibold leading-snug">{workflow.name}</span>
-                )}
-                
-                {completedForThisWf.length > 0 && (
-                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-500">
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7"></path></svg>
-                    {completedForThisWf.length} Completed
+              <div className={`px-4 ${isCollapsed ? 'py-2.5' : 'py-4'} flex flex-col justify-center border-r border-gray-200 dark:border-slate-700 transition-colors shadow-[4px_0_10px_-5px_rgba(0,0,0,0.05)] bg-gray-100/80 dark:bg-slate-950/50 hover:bg-indigo-50 dark:hover:bg-indigo-900/40`} style={{ borderLeft: `6px solid ${workflow.color ?? '#6366f1'}` }}>
+                <div className="flex items-start gap-2">
+                  {interactive && (
+                    <button
+                      onClick={() => toggleWorkflowCollapse(workflow.id)}
+                      className="mt-0.5 p-1 -ml-1 rounded text-gray-500 hover:text-indigo-600 hover:bg-indigo-100/70 dark:text-slate-400 dark:hover:text-indigo-300 dark:hover:bg-slate-800 transition-colors shrink-0"
+                      aria-label={isCollapsed ? `Expand ${workflow.name}` : `Collapse ${workflow.name}`}
+                      title={isCollapsed ? 'Expand workflow row' : 'Collapse workflow row'}
+                    >
+                      <svg className={`w-4 h-4 transition-transform duration-200 ${isCollapsed ? '-rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
+                      </svg>
+                    </button>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    {interactive ? (
+                      <Link to={`/board/default/workflow/${workflow.pco_id}`} className="font-semibold hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline cursor-pointer block w-full leading-snug">
+                        {workflow.name}
+                      </Link>
+                    ) : (
+                      <span className="font-semibold leading-snug">{workflow.name}</span>
+                    )}
+                    
+                    {!isCollapsed && completedForThisWf.length > 0 && (
+                      <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-500">
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7"></path></svg>
+                        {completedForThisWf.length} Completed
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
               </div>
-              {COLUMNS.map((col) => (
-                <SwimlaneCell key={col.key} cardsList={cardsByWorkflowAndColumn[`${workflow.id}:${col.key}`] ?? []} interactive={interactive} rowBg={rowBg} steps={steps} workflowPcoId={workflow.pco_id} cardSort={cardSort} />
-              ))}
+              {COLUMNS.map((col) => {
+                const cellCards = cardsByWorkflowAndColumn[`${workflow.id}:${col.key}`] ?? [];
+                if (isCollapsed) {
+                  const overdueCount = cellCards.filter(c => getCardStatus(c).isOverdue).length;
+                  return (
+                    <button
+                      key={col.key}
+                      type="button"
+                      onClick={() => toggleWorkflowCollapse(workflow.id)}
+                      className={`px-3 py-2.5 border-r border-gray-200 dark:border-slate-700 flex items-center gap-2 text-left hover:bg-indigo-50/60 dark:hover:bg-slate-800/70 transition-colors ${rowBg}`}
+                      title={`Expand ${workflow.name}`}
+                    >
+                      {cellCards.length === 0 ? (
+                        <span className="text-xs text-gray-400 dark:text-slate-600">—</span>
+                      ) : (
+                        <>
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300">
+                            {cellCards.length} {cellCards.length === 1 ? 'card' : 'cards'}
+                          </span>
+                          {overdueCount > 0 && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300">
+                              {overdueCount} overdue
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </button>
+                  );
+                }
+
+                return (
+                  <SwimlaneCell key={col.key} cardsList={cellCards} interactive={interactive} rowBg={rowBg} steps={steps} workflowPcoId={workflow.pco_id} cardSort={cardSort} />
+                );
+              })}
             </div>
           );
         })}

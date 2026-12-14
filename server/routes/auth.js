@@ -1,14 +1,8 @@
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase.js';
 
 export const authRouter = express.Router();
-
-// Initialize Supabase client for database checks
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_ROLE_KEY
-);
 
 const PCO_AUTH_URL = 'https://api.planningcenteronline.com/oauth/authorize';
 const PCO_TOKEN_URL = 'https://api.planningcenteronline.com/oauth/token';
@@ -104,7 +98,11 @@ authRouter.get('/callback', async (req, res) => {
 });
 
 authRouter.get('/logout', (req, res) => {
-  res.clearCookie('pco_auth');
+  res.clearCookie('pco_auth', {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none',
+  });
   res.redirect(process.env.FRONTEND_ORIGIN || 'http://localhost:5173');
 });
 

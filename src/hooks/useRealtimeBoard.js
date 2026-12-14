@@ -70,12 +70,12 @@ export function useRealtimeBoard(_boardId) {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'pc_workflow_workflows' },
-        (payload) => setWorkflows((current) => applyDatabaseChange(current, payload))
+        (payload) => setWorkflows((current) => applyDatabaseChange(current, payload, true))
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'pc_workflow_steps' },
-        (payload) => setSteps((current) => applyDatabaseChange(current, payload))
+        (payload) => setSteps((current) => applyDatabaseChange(current, payload, true))
       )
       .subscribe();
 
@@ -91,21 +91,31 @@ export function useRealtimeBoard(_boardId) {
 }
 
 // Unified function to handle inserts, updates, and deletes for any table array
-function applyDatabaseChange(current, payload) {
+function applyDatabaseChange(current, payload, sortByPosition = false) {
+  let next = current;
   switch (payload.eventType) {
     case 'INSERT':
       if (current.some((item) => item.id === payload.new.id)) {
-        return current.map((item) => (item.id === payload.new.id ? payload.new : item));
+        next = current.map((item) => (item.id === payload.new.id ? payload.new : item));
+      } else {
+        next = [...current, payload.new];
       }
-      return [...current, payload.new];
+      break;
 
     case 'UPDATE':
-      return current.map((item) => (item.id === payload.new.id ? payload.new : item));
+      next = current.map((item) => (item.id === payload.new.id ? payload.new : item));
+      break;
 
     case 'DELETE':
-      return current.filter((item) => item.id !== payload.old.id);
+      next = current.filter((item) => item.id !== payload.old.id);
+      break;
 
     default:
       return current;
   }
+
+  if (sortByPosition) {
+    return [...next].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  }
+  return next;
 }
